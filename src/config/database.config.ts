@@ -7,9 +7,10 @@ export default registerAs('database', () => ({
     maxPoolSize: 10,
     minPoolSize: 2,
 
-    // Timeout settings
-    serverSelectionTimeoutMS: 5000,
+    // Timeout settings - Increased for slower connections
+    serverSelectionTimeoutMS: 30000, // 30 seconds (was 5 seconds)
     socketTimeoutMS: 45000,
+    connectTimeoutMS: 30000, // Add connection timeout
 
     // Retry settings
     retryWrites: true,
@@ -17,5 +18,9 @@ export default registerAs('database', () => ({
 
     // Application name for monitoring
     appName: 'NerdHive',
+
+    // Additional options for Atlas
+    useNewUrlParser: true,
+    useUnifiedTopology: true,
   },
 }));

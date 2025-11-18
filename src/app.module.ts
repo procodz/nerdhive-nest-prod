@@ -25,7 +25,7 @@ import { ChatModule } from './modules/chat/chat.module';
       isGlobal: true,
       load: [configuration, databaseConfig],
       validationSchema,
-      validationOptions: {
+      validationOptions: { 
         allowUnknown: true,
         abortEarly: false,
       },

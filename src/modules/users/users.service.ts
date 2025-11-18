@@ -36,6 +36,17 @@ export class UsersService {
     return user.save();
   }
 
+
+  async myProfile(userId: string): Promise<UserDocument> {
+    const user = await this.userModel.findById(userId);
+
+    if (!user) {
+      throw new NotFoundException(`User with ID ${userId} not found`);
+    }
+
+    return user;
+  }
+
   async findAll(
     page: number = 1,
     limit: number = 10,

@@ -17,7 +17,7 @@ export class HealthService {
 
   async checkDatabase() {
     try {
-      const state = this.connection.readyState;
+      const state = this.connection.readyState; // Get connection state
       const isConnected = state === 1; // 1 = connected
 
       return {

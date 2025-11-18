@@ -23,11 +23,19 @@ export class AuthController {
     const { user, accessToken, refreshToken } =
       await this.authService.register(registerDto);
 
+    // Set access token in httpOnly cookie
+    res.cookie('token', accessToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      maxAge: 24 * 60 * 60 * 1000, // 1 day
+    });
+
     // Set refresh token in httpOnly cookie
     res.cookie('refreshToken', refreshToken, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
-      sameSite: 'strict',
+      sameSite: 'lax',
       maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
     });
 
@@ -53,13 +61,28 @@ export class AuthController {
     const { user, accessToken, refreshToken } =
       await this.authService.login(loginDto);
 
+    // console.log('🍪 [Auth] Setting cookies:', {
+    //   accessToken: accessToken ? `${accessToken.substring(0, 20)}...` : 'MISSING',
+    //   refreshToken: refreshToken ? `${refreshToken.substring(0, 20)}...` : 'MISSING',
+    // });
+
+    // Set access token in httpOnly cookie
+    res.cookie('accessToken', accessToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      maxAge: 24 * 60 * 60 * 1000, // 1 day
+    });
+
     // Set refresh token in httpOnly cookie
     res.cookie('refreshToken', refreshToken, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
-      sameSite: 'strict',
+      sameSite: 'lax',
       maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
     });
+
+    // console.log('✅ [Auth] Cookies set successfully');
 
     return this.responseHelper.success(
       res,
@@ -87,11 +110,19 @@ export class AuthController {
       refreshTokenDto.refreshToken,
     );
 
+    // Set access token in httpOnly cookie
+    res.cookie('token', accessToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      maxAge: 24 * 60 * 60 * 1000, // 1 day
+    });
+
     // Update refresh token in cookie
     res.cookie('refreshToken', refreshToken, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
-      sameSite: 'strict',
+      sameSite: 'lax',
       maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
     });
 
@@ -103,15 +134,11 @@ export class AuthController {
     );
   }
 
-  @UseGuards(JwtAuthGuard)
   @Post('logout')
-  async logout(
-    @CurrentUser() user: UserDocument,
-    @Res() res: Response,
-  ): Promise<void> {
-    await this.authService.logout(user._id.toString());
-
-    // Clear refresh token cookie
+  async logout(@Res() res: Response): Promise<void> {
+    // Clear both cookies without requiring authentication
+    // This allows logout even if the token is invalid or user doesn't exist
+    res.clearCookie('token');
     res.clearCookie('refreshToken');
 
     return this.responseHelper.success(res, 'Logout successful');

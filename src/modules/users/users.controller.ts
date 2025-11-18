@@ -61,6 +61,7 @@ export class UsersController {
     @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number,
     @Res() res: Response,
   ): Promise<void> {
+
     const users = await this.usersService.getFeed(
       user._id.toString(),
       page,
@@ -81,7 +82,20 @@ export class UsersController {
   }
 
   @UseGuards(JwtAuthGuard)
-  @Put('profile')
+  @Get('view-profile')
+  async me(
+    @CurrentUser() user: UserDocument,
+    @Res() res: Response,
+  ): Promise<void> {
+    console.log('🔍 [User] Fetching profile for user ID:', user._id.toString());
+    const profile = await this.usersService.myProfile(user._id.toString());
+    return this.responseHelper.success(res, 'Profile retrieved successfully', {
+      user: profile,
+    });
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Put('update-profile')
   async updateProfile(
     @CurrentUser() user: UserDocument,
     @Body() updateUserDto: UpdateUserDto,
