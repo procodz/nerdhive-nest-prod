@@ -2,11 +2,11 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ConflictException,
 } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
 import * as bcrypt from 'bcrypt';
-import { User, UserDocument } from './schemas/user.schema';
+import { PrismaService } from '../../prisma/prisma.service';
+import { User, Prisma } from '@prisma/client';
 import {
   CreateUserDto,
   UpdateUserDto,
@@ -15,30 +15,34 @@ import {
 
 @Injectable()
 export class UsersService {
-  constructor(@InjectModel(User.name) private userModel: Model<UserDocument>) {}
+  constructor(private prisma: PrismaService) {}
 
-  async create(createUserDto: CreateUserDto): Promise<UserDocument> {
-    const existingUser = await this.userModel.findOne({
-      email: createUserDto.email,
-    });
+  async create(createUserDto: CreateUserDto): Promise<User> {
+    try {
+      const hashedPassword = await bcrypt.hash(createUserDto.password, 10);
 
-    if (existingUser) {
-      throw new BadRequestException('User with this email already exists');
+      const user = await this.prisma.user.create({
+        data: {
+          ...createUserDto,
+          password: hashedPassword,
+        },
+      });
+
+      return user;
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError) {
+        if (error.code === 'P2002') {
+          throw new ConflictException('User with this email already exists');
+        }
+      }
+      throw error;
     }
-
-    const hashedPassword = await bcrypt.hash(createUserDto.password, 10);
-
-    const user = new this.userModel({
-      ...createUserDto,
-      password: hashedPassword,
-    });
-
-    return user.save();
   }
 
-
-  async myProfile(userId: string): Promise<UserDocument> {
-    const user = await this.userModel.findById(userId);
+  async myProfile(userId: string): Promise<User> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+    });
 
     if (!user) {
       throw new NotFoundException(`User with ID ${userId} not found`);
@@ -52,17 +56,21 @@ export class UsersService {
     limit: number = 10,
     filters?: any,
   ): Promise<{
-    users: any[];
+    users: User[];
     total: number;
     page: number;
     totalPages: number;
   }> {
     const skip = (page - 1) * limit;
-    const query = filters || {};
+    const where = filters || {};
 
     const [users, total] = await Promise.all([
-      this.userModel.find(query).skip(skip).limit(limit).exec(),
-      this.userModel.countDocuments(query),
+      this.prisma.user.findMany({
+        where,
+        skip,
+        take: limit,
+      }),
+      this.prisma.user.count({ where }),
     ]);
 
     return {
@@ -73,8 +81,10 @@ export class UsersService {
     };
   }
 
-  async findOne(id: string): Promise<UserDocument> {
-    const user = await this.userModel.findById(id);
+  async findOne(id: string): Promise<User> {
+    const user = await this.prisma.user.findUnique({
+      where: { id },
+    });
 
     if (!user) {
       throw new NotFoundException(`User with ID ${id} not found`);
@@ -83,36 +93,48 @@ export class UsersService {
     return user;
   }
 
-  async findByEmail(email: string): Promise<UserDocument | null> {
-    return this.userModel.findOne({ email });
+  async findByEmail(email: string): Promise<User | null> {
+    return this.prisma.user.findUnique({
+      where: { email },
+    });
   }
 
   async update(
     id: string,
     updateUserDto: UpdateUserDto,
-  ): Promise<UserDocument> {
+  ): Promise<User> {
     // Prevent updating sensitive fields
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const { password, email, role, ...updateData } = updateUserDto as any;
 
-    const user = await this.userModel.findByIdAndUpdate(
-      id,
-      { $set: updateData },
-      { new: true, runValidators: true },
-    );
+    try {
+      const user = await this.prisma.user.update({
+        where: { id },
+        data: updateData,
+      });
 
-    if (!user) {
-      throw new NotFoundException(`User with ID ${id} not found`);
+      return user;
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError) {
+        if (error.code === 'P2025') {
+          throw new NotFoundException(`User with ID ${id} not found`);
+        }
+      }
+      throw error;
     }
-
-    return user;
   }
 
   async changePassword(
     userId: string,
     changePasswordDto: ChangePasswordDto,
   ): Promise<void> {
-    const user = await this.userModel.findById(userId).select('+password');
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        password: true,
+      },
+    });
 
     if (!user) {
       throw new NotFoundException('User not found');
@@ -131,15 +153,24 @@ export class UsersService {
     // Hash new password
     const hashedPassword = await bcrypt.hash(changePasswordDto.newPassword, 10);
 
-    user.password = hashedPassword;
-    await user.save();
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { password: hashedPassword },
+    });
   }
 
   async delete(id: string): Promise<void> {
-    const user = await this.userModel.findByIdAndDelete(id);
-
-    if (!user) {
-      throw new NotFoundException(`User with ID ${id} not found`);
+    try {
+      await this.prisma.user.delete({
+        where: { id },
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError) {
+        if (error.code === 'P2025') {
+          throw new NotFoundException(`User with ID ${id} not found`);
+        }
+      }
+      throw error;
     }
   }
 
@@ -147,22 +178,30 @@ export class UsersService {
     query: string,
     page: number = 1,
     limit: number = 10,
-  ): Promise<{ users: UserDocument[]; total: number }> {
+  ): Promise<{ users: User[]; total: number }> {
     const skip = (page - 1) * limit;
 
-    const searchQuery = {
-      $or: [
-        { firstName: { $regex: query, $options: 'i' } },
-        { lastName: { $regex: query, $options: 'i' } },
-        { skills: { $in: [new RegExp(query, 'i')] } },
-        { bio: { $regex: query, $options: 'i' } },
+    const searchWhere = {
+      AND: [
+        {
+          OR: [
+            { firstName: { contains: query, mode: 'insensitive' as Prisma.QueryMode } },
+            { lastName: { contains: query, mode: 'insensitive' as Prisma.QueryMode } },
+            { bio: { contains: query, mode: 'insensitive' as Prisma.QueryMode } },
+            { skills: { has: query } },
+          ],
+        },
+        { isActive: true },
       ],
-      isActive: true,
     };
 
     const [users, total] = await Promise.all([
-      this.userModel.find(searchQuery).skip(skip).limit(limit).exec(),
-      this.userModel.countDocuments(searchQuery),
+      this.prisma.user.findMany({
+        where: searchWhere,
+        skip,
+        take: limit,
+      }),
+      this.prisma.user.count({ where: searchWhere }),
     ]);
 
     return { users, total };
@@ -172,21 +211,28 @@ export class UsersService {
     userId: string,
     page: number = 1,
     limit: number = 10,
-  ): Promise<UserDocument[]> {
+  ): Promise<User[]> {
     const skip = (page - 1) * limit;
 
     // Get users excluding current user, sorted by recent activity
-    return this.userModel
-      .find({ _id: { $ne: userId }, isActive: true })
-      .sort({ lastLogin: -1, createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .exec();
+    return this.prisma.user.findMany({
+      where: {
+        id: { not: userId },
+        isActive: true,
+      },
+      orderBy: [
+        { lastLogin: 'desc' },
+        { createdAt: 'desc' },
+      ],
+      skip,
+      take: limit,
+    });
   }
 
   async updateActivity(userId: string): Promise<void> {
-    await this.userModel.findByIdAndUpdate(userId, {
-      lastLogin: new Date(),
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { lastLogin: new Date() },
     });
   }
 }

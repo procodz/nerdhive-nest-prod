@@ -20,7 +20,7 @@ import {
 import { ResponseHelper } from '../../common/helpers/response.helper';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
-import { UserDocument } from '../users/schemas/user.schema';
+import { User } from '@prisma/client';
 
 @Controller('connections')
 @UseGuards(JwtAuthGuard)
@@ -32,12 +32,12 @@ export class ConnectionsController {
 
   @Post('request')
   async sendRequest(
-    @CurrentUser() user: UserDocument,
+    @CurrentUser() user: User,
     @Body() sendRequestDto: SendConnectionRequestDto,
     @Res() res: Response,
   ): Promise<void> {
     const connection = await this.connectionsService.sendRequest(
-      user._id.toString(),
+      user.id.toString(),
       sendRequestDto,
     );
     return this.responseHelper.created(
@@ -49,14 +49,14 @@ export class ConnectionsController {
 
   @Post('respond/:requestId')
   async respondToRequest(
-    @CurrentUser() user: UserDocument,
+    @CurrentUser() user: User,
     @Param('requestId') requestId: string,
     @Body() respondDto: RespondConnectionDto,
     @Res() res: Response,
   ): Promise<void> {
     const connection = await this.connectionsService.respondToRequest(
       requestId,
-      user._id.toString(),
+      user.id.toString(),
       respondDto,
     );
     return this.responseHelper.success(res, 'Response recorded successfully', {
@@ -66,13 +66,13 @@ export class ConnectionsController {
 
   @Get()
   async getConnections(
-    @CurrentUser() user: UserDocument,
+    @CurrentUser() user: User,
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
     @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number,
     @Res() res: Response,
   ): Promise<void> {
     const result = await this.connectionsService.getConnections(
-      user._id.toString(),
+      user.id.toString(),
       page,
       limit,
     );
@@ -85,13 +85,13 @@ export class ConnectionsController {
 
   @Get('received')
   async getReceivedRequests(
-    @CurrentUser() user: UserDocument,
+    @CurrentUser() user: User,
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
     @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number,
     @Res() res: Response,
   ): Promise<void> {
     const result = await this.connectionsService.getReceivedRequests(
-      user._id.toString(),
+      user.id.toString(),
       page,
       limit,
     );
@@ -104,13 +104,13 @@ export class ConnectionsController {
 
   @Get('sent')
   async getSentRequests(
-    @CurrentUser() user: UserDocument,
+    @CurrentUser() user: User,
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
     @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number,
     @Res() res: Response,
   ): Promise<void> {
     const result = await this.connectionsService.getSentRequests(
-      user._id.toString(),
+      user.id.toString(),
       page,
       limit,
     );
@@ -123,11 +123,11 @@ export class ConnectionsController {
 
   @Get('count')
   async getConnectionCount(
-    @CurrentUser() user: UserDocument,
+    @CurrentUser() user: User,
     @Res() res: Response,
   ): Promise<void> {
     const count = await this.connectionsService.getConnectionCount(
-      user._id.toString(),
+      user.id.toString(),
     );
     return this.responseHelper.success(res, 'Connection count retrieved', {
       count,
@@ -136,12 +136,12 @@ export class ConnectionsController {
 
   @Get('is-connected/:userId')
   async isConnected(
-    @CurrentUser() user: UserDocument,
+    @CurrentUser() user: User,
     @Param('userId') userId: string,
     @Res() res: Response,
   ): Promise<void> {
     const isConnected = await this.connectionsService.isConnected(
-      user._id.toString(),
+      user.id.toString(),
       userId,
     );
     return this.responseHelper.success(res, 'Connection status retrieved', {
@@ -151,13 +151,13 @@ export class ConnectionsController {
 
   @Delete(':connectionId')
   async removeConnection(
-    @CurrentUser() user: UserDocument,
+    @CurrentUser() user: User,
     @Param('connectionId') connectionId: string,
     @Res() res: Response,
   ): Promise<void> {
     await this.connectionsService.removeConnection(
       connectionId,
-      user._id.toString(),
+      user.id.toString(),
     );
     return this.responseHelper.success(res, 'Connection removed successfully');
   }

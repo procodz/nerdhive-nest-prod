@@ -17,7 +17,7 @@ import { SendMessageDto } from './dto/message.dto';
 import { ResponseHelper } from '../../common/helpers/response.helper';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
-import { UserDocument } from '../users/schemas/user.schema';
+import { User } from '@prisma/client';
 
 @Controller('chat')
 @UseGuards(JwtAuthGuard)
@@ -29,12 +29,12 @@ export class ChatController {
 
   @Post('send')
   async sendMessage(
-    @CurrentUser() user: UserDocument,
+    @CurrentUser() user: User,
     @Body() sendMessageDto: SendMessageDto,
     @Res() res: Response,
   ): Promise<void> {
     const message = await this.chatService.sendMessage(
-      user._id.toString(),
+      user.id.toString(),
       sendMessageDto,
     );
     return this.responseHelper.created(res, 'Message sent successfully', {
@@ -44,14 +44,14 @@ export class ChatController {
 
   @Get('messages/:otherUserId')
   async getMessages(
-    @CurrentUser() user: UserDocument,
+    @CurrentUser() user: User,
     @Param('otherUserId') otherUserId: string,
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
     @Query('limit', new DefaultValuePipe(50), ParseIntPipe) limit: number,
     @Res() res: Response,
   ): Promise<void> {
     const result = await this.chatService.getMessages(
-      user._id.toString(),
+      user.id.toString(),
       otherUserId,
       page,
       limit,
@@ -65,13 +65,13 @@ export class ChatController {
 
   @Get('conversations')
   async getConversations(
-    @CurrentUser() user: UserDocument,
+    @CurrentUser() user: User,
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
     @Query('limit', new DefaultValuePipe(20), ParseIntPipe) limit: number,
     @Res() res: Response,
   ): Promise<void> {
     const conversations = await this.chatService.getConversations(
-      user._id.toString(),
+      user.id.toString(),
       page,
       limit,
     );
@@ -84,10 +84,10 @@ export class ChatController {
 
   @Get('unread-count')
   async getUnreadCount(
-    @CurrentUser() user: UserDocument,
+    @CurrentUser() user: User,
     @Res() res: Response,
   ): Promise<void> {
-    const count = await this.chatService.getUnreadCount(user._id.toString());
+    const count = await this.chatService.getUnreadCount(user.id.toString());
     return this.responseHelper.success(res, 'Unread count retrieved', {
       count,
     });
@@ -95,13 +95,13 @@ export class ChatController {
 
   @Post('mark-read/:messageId')
   async markAsRead(
-    @CurrentUser() user: UserDocument,
+    @CurrentUser() user: User,
     @Param('messageId') messageId: string,
     @Res() res: Response,
   ): Promise<void> {
     const message = await this.chatService.markAsRead(
       messageId,
-      user._id.toString(),
+      user.id.toString(),
     );
     return this.responseHelper.success(res, 'Message marked as read', {
       message,
@@ -110,12 +110,12 @@ export class ChatController {
 
   @Post('mark-read-conversation/:otherUserId')
   async markConversationAsRead(
-    @CurrentUser() user: UserDocument,
+    @CurrentUser() user: User,
     @Param('otherUserId') otherUserId: string,
     @Res() res: Response,
   ): Promise<void> {
     await this.chatService.markConversationAsRead(
-      user._id.toString(),
+      user.id.toString(),
       otherUserId,
     );
     return this.responseHelper.success(res, 'Conversation marked as read');
@@ -123,22 +123,22 @@ export class ChatController {
 
   @Delete(':messageId')
   async deleteMessage(
-    @CurrentUser() user: UserDocument,
+    @CurrentUser() user: User,
     @Param('messageId') messageId: string,
     @Res() res: Response,
   ): Promise<void> {
-    await this.chatService.deleteMessage(messageId, user._id.toString());
+    await this.chatService.deleteMessage(messageId, user.id.toString());
     return this.responseHelper.success(res, 'Message deleted successfully');
   }
 
   @Get('last-message/:otherUserId')
   async getLastMessage(
-    @CurrentUser() user: UserDocument,
+    @CurrentUser() user: User,
     @Param('otherUserId') otherUserId: string,
     @Res() res: Response,
   ): Promise<void> {
     const message = await this.chatService.getLastMessage(
-      user._id.toString(),
+      user.id.toString(),
       otherUserId,
     );
     return this.responseHelper.success(res, 'Last message retrieved', {

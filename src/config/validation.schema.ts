@@ -9,7 +9,7 @@ export const validationSchema = Joi.object({
   APP_NAME: Joi.string().default('NerdHive'),
 
   // Database
-  MONGODB_URI: Joi.string().required(),
+  DATABASE_URL: Joi.string().required(),
 
   // JWT
   JWT_SECRET: Joi.string().required(),

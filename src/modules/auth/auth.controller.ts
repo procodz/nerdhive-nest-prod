@@ -6,7 +6,7 @@ import { ResponseHelper } from '../../common/helpers/response.helper';
 import { LocalAuthGuard } from '../../common/guards/local-auth.guard';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
-import { UserDocument } from '../users/schemas/user.schema';
+import { User } from '@prisma/client';
 
 @Controller('auth')
 export class AuthController {
@@ -44,7 +44,7 @@ export class AuthController {
       'User registered successfully',
       {
         user: {
-          _id: user._id,
+          _id: user.id,
           email: user.email,
           firstName: user.firstName,
           lastName: user.lastName,
@@ -89,7 +89,7 @@ export class AuthController {
       'Login successful',
       {
         user: {
-          _id: user._id,
+          _id: user.id,
           email: user.email,
           firstName: user.firstName,
           lastName: user.lastName,
@@ -147,7 +147,7 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   @Get('me')
   async getCurrentUser(
-    @CurrentUser() user: UserDocument,
+    @CurrentUser() user: User,
     @Res() res: Response,
   ): Promise<void> {
     return this.responseHelper.success(res, 'User retrieved successfully', {

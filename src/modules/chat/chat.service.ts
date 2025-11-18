@@ -3,28 +3,25 @@ import {
   NotFoundException,
   ForbiddenException,
 } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
-import { Message, MessageDocument } from './schemas/message.schema';
+import { PrismaService } from '../../prisma/prisma.service';
+import { Message } from '@prisma/client';
 import { SendMessageDto } from './dto/message.dto';
 
 @Injectable()
 export class ChatService {
-  constructor(
-    @InjectModel(Message.name) private messageModel: Model<MessageDocument>,
-  ) {}
+  constructor(private prisma: PrismaService) {}
 
   async sendMessage(
     senderId: string,
     sendMessageDto: SendMessageDto,
-  ): Promise<MessageDocument> {
-    const message = new this.messageModel({
-      senderId,
-      receiverId: sendMessageDto.receiverId,
-      message: sendMessageDto.message,
+  ): Promise<Message> {
+    return this.prisma.message.create({
+      data: {
+        senderId,
+        receiverId: sendMessageDto.receiverId,
+        message: sendMessageDto.message,
+      },
     });
-
-    return message.save();
   }
 
   async getMessages(
@@ -33,15 +30,15 @@ export class ChatService {
     page: number = 1,
     limit: number = 50,
   ): Promise<{
-    messages: MessageDocument[];
+    messages: Message[];
     total: number;
     page: number;
     totalPages: number;
   }> {
     const skip = (page - 1) * limit;
 
-    const query = {
-      $or: [
+    const where = {
+      OR: [
         { senderId: userId, receiverId: otherUserId },
         { senderId: otherUserId, receiverId: userId },
       ],
@@ -49,15 +46,31 @@ export class ChatService {
     };
 
     const [messages, total] = await Promise.all([
-      this.messageModel
-        .find(query)
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(limit)
-        .populate('senderId', 'firstName lastName photoUrl')
-        .populate('receiverId', 'firstName lastName photoUrl')
-        .exec(),
-      this.messageModel.countDocuments(query),
+      this.prisma.message.findMany({
+        where,
+        include: {
+          sender: {
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+              photoUrl: true,
+            },
+          },
+          receiver: {
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+              photoUrl: true,
+            },
+          },
+        },
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take: limit,
+      }),
+      this.prisma.message.count({ where }),
     ]);
 
     return {
@@ -68,69 +81,75 @@ export class ChatService {
     };
   }
 
-  async markAsRead(
-    messageId: string,
-    userId: string,
-  ): Promise<MessageDocument> {
-    const message = await this.messageModel.findById(messageId);
+  async markAsRead(messageId: string, userId: string): Promise<Message> {
+    const message = await this.prisma.message.findUnique({
+      where: { id: messageId },
+    });
 
     if (!message) {
       throw new NotFoundException('Message not found');
     }
 
     // Only receiver can mark as read
-    if (message.receiverId.toString() !== userId) {
+    if (message.receiverId !== userId) {
       throw new ForbiddenException(
         'You can only mark your own messages as read',
       );
     }
 
-    message.isRead = true;
-    message.readAt = new Date();
-
-    return message.save();
+    return this.prisma.message.update({
+      where: { id: messageId },
+      data: {
+        isRead: true,
+        readAt: new Date(),
+      },
+    });
   }
 
   async markConversationAsRead(
     userId: string,
     otherUserId: string,
   ): Promise<void> {
-    await this.messageModel.updateMany(
-      {
+    await this.prisma.message.updateMany({
+      where: {
         senderId: otherUserId,
         receiverId: userId,
         isRead: false,
       },
-      {
-        $set: {
-          isRead: true,
-          readAt: new Date(),
-        },
+      data: {
+        isRead: true,
+        readAt: new Date(),
       },
-    );
+    });
   }
 
   async deleteMessage(messageId: string, userId: string): Promise<void> {
-    const message = await this.messageModel.findById(messageId);
+    const message = await this.prisma.message.findUnique({
+      where: { id: messageId },
+    });
 
     if (!message) {
       throw new NotFoundException('Message not found');
     }
 
     // Only sender can delete
-    if (message.senderId.toString() !== userId) {
+    if (message.senderId !== userId) {
       throw new ForbiddenException('You can only delete your own messages');
     }
 
-    message.isDeleted = true;
-    await message.save();
+    await this.prisma.message.update({
+      where: { id: messageId },
+      data: { isDeleted: true },
+    });
   }
 
   async getUnreadCount(userId: string): Promise<number> {
-    return this.messageModel.countDocuments({
-      receiverId: userId,
-      isRead: false,
-      isDeleted: false,
+    return this.prisma.message.count({
+      where: {
+        receiverId: userId,
+        isRead: false,
+        isDeleted: false,
+      },
     });
   }
 
@@ -139,91 +158,81 @@ export class ChatService {
     page: number = 1,
     limit: number = 20,
   ): Promise<any[]> {
-    // Get unique users with whom the current user has exchanged messages
-    const conversations = await this.messageModel.aggregate([
-      {
-        $match: {
-          $or: [{ senderId: userId }, { receiverId: userId }],
-          isDeleted: false,
-        },
-      },
-      {
-        $sort: { createdAt: -1 },
-      },
-      {
-        $group: {
-          _id: {
-            $cond: [{ $eq: ['$senderId', userId] }, '$receiverId', '$senderId'],
-          },
-          lastMessage: { $first: '$$ROOT' },
-          unreadCount: {
-            $sum: {
-              $cond: [
-                {
-                  $and: [
-                    { $eq: ['$receiverId', userId] },
-                    { $eq: ['$isRead', false] },
-                  ],
-                },
-                1,
-                0,
-              ],
-            },
-          },
-        },
-      },
-      {
-        $sort: { 'lastMessage.createdAt': -1 },
-      },
-      {
-        $skip: (page - 1) * limit,
-      },
-      {
-        $limit: limit,
-      },
-      {
-        $lookup: {
-          from: 'users',
-          localField: '_id',
-          foreignField: '_id',
-          as: 'user',
-        },
-      },
-      {
-        $unwind: '$user',
-      },
-      {
-        $project: {
-          userId: '$_id',
-          user: {
-            _id: '$user._id',
-            firstName: '$user.firstName',
-            lastName: '$user.lastName',
-            email: '$user.email',
-            photoUrl: '$user.photoUrl',
-          },
-          lastMessage: 1,
-          unreadCount: 1,
-        },
-      },
-    ]);
+    const skip = (page - 1) * limit;
 
-    return conversations;
+    // Get all messages where user is sender or receiver
+    const messages = await this.prisma.message.findMany({
+      where: {
+        OR: [{ senderId: userId }, { receiverId: userId }],
+        isDeleted: false,
+      },
+      include: {
+        sender: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+            photoUrl: true,
+          },
+        },
+        receiver: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+            photoUrl: true,
+          },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    // Group by conversation partner
+    const conversationsMap = new Map();
+
+    for (const message of messages) {
+      const otherUserId =
+        message.senderId === userId ? message.receiverId : message.senderId;
+
+      if (!conversationsMap.has(otherUserId)) {
+        const otherUser =
+          message.senderId === userId ? message.receiver : message.sender;
+
+        // Count unread messages from this user
+        const unreadCount = messages.filter(
+          (m) =>
+            m.senderId === otherUserId && m.receiverId === userId && !m.isRead,
+        ).length;
+
+        conversationsMap.set(otherUserId, {
+          userId: otherUserId,
+          user: otherUser,
+          lastMessage: message,
+          unreadCount,
+        });
+      }
+    }
+
+    // Convert map to array and paginate
+    const conversations = Array.from(conversationsMap.values());
+    return conversations.slice(skip, skip + limit);
   }
 
   async getLastMessage(
     userId: string,
     otherUserId: string,
-  ): Promise<MessageDocument | null> {
-    return this.messageModel
-      .findOne({
-        $or: [
+  ): Promise<Message | null> {
+    return this.prisma.message.findFirst({
+      where: {
+        OR: [
           { senderId: userId, receiverId: otherUserId },
           { senderId: otherUserId, receiverId: userId },
         ],
         isDeleted: false,
-      })
-      .sort({ createdAt: -1 })
-      .exec();
+      },
+      orderBy: { createdAt: 'desc' },
+    });
   }
 }

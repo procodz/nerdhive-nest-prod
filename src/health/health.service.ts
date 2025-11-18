@@ -1,10 +1,9 @@
 import { Injectable } from '@nestjs/common';
-import { InjectConnection } from '@nestjs/mongoose';
-import { Connection } from 'mongoose';
+import { PrismaService } from '../prisma/prisma.service';
 
 @Injectable()
 export class HealthService {
-  constructor(@InjectConnection() private readonly connection: Connection) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   check() {
     return {
@@ -17,21 +16,18 @@ export class HealthService {
 
   async checkDatabase() {
     try {
-      const state = this.connection.readyState; // Get connection state
-      const isConnected = state === 1; // 1 = connected
+      // Test database connection with a simple query
+      await this.prisma.$queryRaw`SELECT 1`;
 
       return {
-        status: isConnected ? 'ok' : 'error',
-        database: 'MongoDB',
-        connected: isConnected,
-        state: ['disconnected', 'connected', 'connecting', 'disconnecting'][
-          state
-        ],
+        status: 'ok',
+        database: 'PostgreSQL',
+        connected: true,
       };
     } catch (error) {
       return {
         status: 'error',
-        database: 'MongoDB',
+        database: 'PostgreSQL',
         connected: false,
         error: error.message,
       };

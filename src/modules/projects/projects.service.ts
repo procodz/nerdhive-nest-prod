@@ -3,27 +3,26 @@ import {
   NotFoundException,
   ForbiddenException,
 } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
-import { Project, ProjectDocument } from './schemas/project.schema';
+import { PrismaService } from '../../prisma/prisma.service';
+import { Project, Prisma } from '@prisma/client';
 import { CreateProjectDto, UpdateProjectDto } from './dto/project.dto';
 
 @Injectable()
 export class ProjectsService {
-  constructor(
-    @InjectModel(Project.name) private projectModel: Model<ProjectDocument>,
-  ) {}
+  constructor(private prisma: PrismaService) {}
 
   async create(
     userId: string,
     createProjectDto: CreateProjectDto,
-  ): Promise<ProjectDocument> {
-    const project = new this.projectModel({
-      ...createProjectDto,
-      userId,
+  ): Promise<Project> {
+    const project = await this.prisma.project.create({
+      data: {
+        ...createProjectDto,
+        userId,
+      },
     });
 
-    return project.save();
+    return project;
   }
 
   async findAll(
@@ -31,24 +30,41 @@ export class ProjectsService {
     limit: number = 10,
     filters?: any,
   ): Promise<{
-    projects: ProjectDocument[];
+    projects: Project[];
     total: number;
     page: number;
     totalPages: number;
   }> {
     const skip = (page - 1) * limit;
-    const query = filters || {};
+    const where = filters || {};
 
     const [projects, total] = await Promise.all([
-      this.projectModel
-        .find(query)
-        .populate('userId', 'firstName lastName email photoUrl')
-        .populate('collaborators', 'firstName lastName photoUrl')
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(limit)
-        .exec(),
-      this.projectModel.countDocuments(query),
+      this.prisma.project.findMany({
+        where,
+        include: {
+          user: {
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+              email: true,
+              photoUrl: true,
+            },
+          },
+          collaborators: {
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+              photoUrl: true,
+            },
+          },
+        },
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take: limit,
+      }),
+      this.prisma.project.count({ where }),
     ]);
 
     return {
@@ -59,19 +75,41 @@ export class ProjectsService {
     };
   }
 
-  async findOne(id: string): Promise<ProjectDocument> {
-    const project = await this.projectModel
-      .findById(id)
-      .populate('userId', 'firstName lastName email photoUrl bio skills')
-      .populate('collaborators', 'firstName lastName photoUrl');
+  async findOne(id: string): Promise<Project> {
+    const project = await this.prisma.project.findUnique({
+      where: { id },
+      include: {
+        user: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+            photoUrl: true,
+            bio: true,
+            skills: true,
+          },
+        },
+        collaborators: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            photoUrl: true,
+          },
+        },
+      },
+    });
 
     if (!project) {
       throw new NotFoundException(`Project with ID ${id} not found`);
     }
 
     // Increment view count
-    project.viewCount += 1;
-    await project.save();
+    await this.prisma.project.update({
+      where: { id },
+      data: { viewCount: { increment: 1 } },
+    });
 
     return project;
   }
@@ -80,152 +118,210 @@ export class ProjectsService {
     userId: string,
     page: number = 1,
     limit: number = 10,
-  ): Promise<ProjectDocument[]> {
+  ): Promise<Project[]> {
     const skip = (page - 1) * limit;
 
-    return this.projectModel
-      .find({ userId })
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .exec();
+    return this.prisma.project.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+      skip,
+      take: limit,
+    });
   }
 
   async update(
     id: string,
     userId: string,
     updateProjectDto: UpdateProjectDto,
-  ): Promise<ProjectDocument> {
-    const project = await this.projectModel.findById(id);
+  ): Promise<Project> {
+    const project = await this.prisma.project.findUnique({
+      where: { id },
+    });
 
     if (!project) {
       throw new NotFoundException(`Project with ID ${id} not found`);
     }
 
     // Check if user is the owner
-    if (project.userId.toString() !== userId) {
+    if (project.userId !== userId) {
       throw new ForbiddenException('You can only update your own projects');
     }
 
-    Object.assign(project, updateProjectDto);
-    return project.save();
+    return this.prisma.project.update({
+      where: { id },
+      data: updateProjectDto,
+    });
   }
 
   async delete(id: string, userId: string): Promise<void> {
-    const project = await this.projectModel.findById(id);
+    const project = await this.prisma.project.findUnique({
+      where: { id },
+    });
 
     if (!project) {
       throw new NotFoundException(`Project with ID ${id} not found`);
     }
 
     // Check if user is the owner
-    if (project.userId.toString() !== userId) {
+    if (project.userId !== userId) {
       throw new ForbiddenException('You can only delete your own projects');
     }
 
-    await this.projectModel.findByIdAndDelete(id);
+    await this.prisma.project.delete({
+      where: { id },
+    });
   }
 
   async searchProjects(
     query: string,
     page: number = 1,
     limit: number = 10,
-  ): Promise<{ projects: ProjectDocument[]; total: number }> {
+  ): Promise<{ projects: Project[]; total: number }> {
     const skip = (page - 1) * limit;
 
-    const searchQuery = {
-      $or: [
-        { title: { $regex: query, $options: 'i' } },
-        { description: { $regex: query, $options: 'i' } },
-        { techStack: { $in: [new RegExp(query, 'i')] } },
-        { tags: { $in: [new RegExp(query, 'i')] } },
+    const searchWhere = {
+      AND: [
+        {
+          OR: [
+            { title: { contains: query, mode: 'insensitive' as Prisma.QueryMode } },
+            { description: { contains: query, mode: 'insensitive' as Prisma.QueryMode } },
+            { techStack: { has: query } },
+            { tags: { has: query } },
+          ],
+        },
+        { status: 'active' as any },
+        { visibility: 'public' as any },
       ],
-      status: 'published',
-      visibility: 'public',
     };
 
     const [projects, total] = await Promise.all([
-      this.projectModel
-        .find(searchQuery)
-        .populate('userId', 'firstName lastName photoUrl')
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(limit)
-        .exec(),
-      this.projectModel.countDocuments(searchQuery),
+      this.prisma.project.findMany({
+        where: searchWhere,
+        include: {
+          user: {
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+              photoUrl: true,
+            },
+          },
+        },
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take: limit,
+      }),
+      this.prisma.project.count({ where: searchWhere }),
     ]);
 
     return { projects, total };
   }
 
-  async toggleLike(projectId: string): Promise<ProjectDocument> {
-    const project = await this.projectModel.findById(projectId);
+  async toggleLike(projectId: string): Promise<Project> {
+    const project = await this.prisma.project.findUnique({
+      where: { id: projectId },
+    });
 
     if (!project) {
       throw new NotFoundException(`Project with ID ${projectId} not found`);
     }
 
-    // Toggle like logic (you may want to track individual likes in a separate collection)
-    project.likeCount += 1;
-    return project.save();
+    // Increment like count
+    return this.prisma.project.update({
+      where: { id: projectId },
+      data: { likeCount: { increment: 1 } },
+    });
   }
 
   async addCollaborator(
     projectId: string,
     userId: string,
     collaboratorId: string,
-  ): Promise<ProjectDocument> {
-    const project = await this.projectModel.findById(projectId);
+  ): Promise<Project> {
+    const project = await this.prisma.project.findUnique({
+      where: { id: projectId },
+      include: { collaborators: true },
+    });
 
     if (!project) {
       throw new NotFoundException(`Project with ID ${projectId} not found`);
     }
 
     // Check if user is the owner
-    if (project.userId.toString() !== userId) {
+    if (project.userId !== userId) {
       throw new ForbiddenException('Only project owner can add collaborators');
     }
 
     // Check if already a collaborator
-    if (project.collaborators.includes(collaboratorId as any)) {
+    const isCollaborator = project.collaborators.some(
+      (c) => c.id === collaboratorId,
+    );
+
+    if (isCollaborator) {
       throw new ForbiddenException('User is already a collaborator');
     }
 
-    project.collaborators.push(collaboratorId as any);
-    return project.save();
+    return this.prisma.project.update({
+      where: { id: projectId },
+      data: {
+        collaborators: {
+          connect: { id: collaboratorId },
+        },
+      },
+      include: { collaborators: true },
+    });
   }
 
   async removeCollaborator(
     projectId: string,
     userId: string,
     collaboratorId: string,
-  ): Promise<ProjectDocument> {
-    const project = await this.projectModel.findById(projectId);
+  ): Promise<Project> {
+    const project = await this.prisma.project.findUnique({
+      where: { id: projectId },
+    });
 
     if (!project) {
       throw new NotFoundException(`Project with ID ${projectId} not found`);
     }
 
     // Check if user is the owner
-    if (project.userId.toString() !== userId) {
+    if (project.userId !== userId) {
       throw new ForbiddenException(
         'Only project owner can remove collaborators',
       );
     }
 
-    project.collaborators = project.collaborators.filter(
-      (c) => c.toString() !== collaboratorId,
-    );
-
-    return project.save();
+    return this.prisma.project.update({
+      where: { id: projectId },
+      data: {
+        collaborators: {
+          disconnect: { id: collaboratorId },
+        },
+      },
+      include: { collaborators: true },
+    });
   }
 
-  async getFeaturedProjects(limit: number = 10): Promise<ProjectDocument[]> {
-    return this.projectModel
-      .find({ isFeatured: true, status: 'published', visibility: 'public' })
-      .populate('userId', 'firstName lastName photoUrl')
-      .sort({ createdAt: -1 })
-      .limit(limit)
-      .exec();
+  async getFeaturedProjects(limit: number = 10): Promise<Project[]> {
+    return this.prisma.project.findMany({
+      where: {
+        isFeatured: true,
+        status: 'active',
+        visibility: 'public',
+      },
+      include: {
+        user: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            photoUrl: true,
+          },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: limit,
+    });
   }
 }

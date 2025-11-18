@@ -4,9 +4,7 @@ export default () => ({
   appName: process.env.APP_NAME || 'NerdHive',
 
   database: {
-    uri: process.env.MONGODB_URI || 'mongodb://localhost:27017/nerdhive',
-    uriTest:
-      process.env.MONGODB_URI_TEST || 'mongodb://localhost:27017/nerdhive_test',
+    url: process.env.DATABASE_URL,
   },
 
   jwt: {

@@ -4,9 +4,8 @@ import {
   BadRequestException,
   ConflictException,
 } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
-import { Connection, ConnectionDocument } from './schemas/connection.schema';
+import { PrismaService } from '../../prisma/prisma.service';
+import { Connection } from '@prisma/client';
 import {
   SendConnectionRequestDto,
   RespondConnectionDto,
@@ -15,23 +14,22 @@ import { ConnectionStatus } from '../../common/enums';
 
 @Injectable()
 export class ConnectionsService {
-  constructor(
-    @InjectModel(Connection.name)
-    private connectionModel: Model<ConnectionDocument>,
-  ) {}
+  constructor(private prisma: PrismaService) {}
 
   async sendRequest(
     fromUserId: string,
     sendRequestDto: SendConnectionRequestDto,
-  ): Promise<ConnectionDocument> {
+  ): Promise<Connection> {
     const { toUserId, message } = sendRequestDto;
 
     // Check if connection already exists
-    const existingConnection = await this.connectionModel.findOne({
-      $or: [
-        { fromUserId, toUserId },
-        { fromUserId: toUserId, toUserId: fromUserId },
-      ],
+    const existingConnection = await this.prisma.connection.findFirst({
+      where: {
+        OR: [
+          { fromUserId, toUserId },
+          { fromUserId: toUserId, toUserId: fromUserId },
+        ],
+      },
     });
 
     if (existingConnection) {
@@ -43,37 +41,43 @@ export class ConnectionsService {
       }
       if (existingConnection.status === ConnectionStatus.REJECTED) {
         // Allow sending request again after rejection
-        existingConnection.status = ConnectionStatus.PENDING;
-        existingConnection.message = message;
-        existingConnection.respondedAt = undefined;
-        return existingConnection.save();
+        return this.prisma.connection.update({
+          where: { id: existingConnection.id },
+          data: {
+            status: ConnectionStatus.PENDING,
+            message,
+            respondedAt: null,
+          },
+        });
       }
     }
 
     // Create new connection request
-    const connection = new this.connectionModel({
-      fromUserId,
-      toUserId,
-      message,
-      status: ConnectionStatus.PENDING,
+    return this.prisma.connection.create({
+      data: {
+        fromUserId,
+        toUserId,
+        message,
+        status: ConnectionStatus.PENDING,
+      },
     });
-
-    return connection.save();
   }
 
   async respondToRequest(
     requestId: string,
     userId: string,
     respondDto: RespondConnectionDto,
-  ): Promise<ConnectionDocument> {
-    const connection = await this.connectionModel.findById(requestId);
+  ): Promise<Connection> {
+    const connection = await this.prisma.connection.findUnique({
+      where: { id: requestId },
+    });
 
     if (!connection) {
       throw new NotFoundException('Connection request not found');
     }
 
     // Check if user is the receiver
-    if (connection.toUserId.toString() !== userId) {
+    if (connection.toUserId !== userId) {
       throw new BadRequestException(
         'You can only respond to requests sent to you',
       );
@@ -86,10 +90,13 @@ export class ConnectionsService {
       );
     }
 
-    connection.status = respondDto.status;
-    connection.respondedAt = new Date();
-
-    return connection.save();
+    return this.prisma.connection.update({
+      where: { id: requestId },
+      data: {
+        status: respondDto.status,
+        respondedAt: new Date(),
+      },
+    });
   }
 
   async getConnections(
@@ -97,28 +104,50 @@ export class ConnectionsService {
     page: number = 1,
     limit: number = 10,
   ): Promise<{
-    connections: ConnectionDocument[];
+    connections: Connection[];
     total: number;
     page: number;
     totalPages: number;
   }> {
     const skip = (page - 1) * limit;
 
-    const query = {
-      $or: [{ fromUserId: userId }, { toUserId: userId }],
+    const where = {
+      OR: [{ fromUserId: userId }, { toUserId: userId }],
       status: ConnectionStatus.ACCEPTED,
     };
 
     const [connections, total] = await Promise.all([
-      this.connectionModel
-        .find(query)
-        .populate('fromUserId', 'firstName lastName email photoUrl bio skills')
-        .populate('toUserId', 'firstName lastName email photoUrl bio skills')
-        .sort({ respondedAt: -1 })
-        .skip(skip)
-        .limit(limit)
-        .exec(),
-      this.connectionModel.countDocuments(query),
+      this.prisma.connection.findMany({
+        where,
+        include: {
+          fromUser: {
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+              email: true,
+              photoUrl: true,
+              bio: true,
+              skills: true,
+            },
+          },
+          toUser: {
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+              email: true,
+              photoUrl: true,
+              bio: true,
+              skills: true,
+            },
+          },
+        },
+        orderBy: { respondedAt: 'desc' },
+        skip,
+        take: limit,
+      }),
+      this.prisma.connection.count({ where }),
     ]);
 
     return {
@@ -134,27 +163,39 @@ export class ConnectionsService {
     page: number = 1,
     limit: number = 10,
   ): Promise<{
-    requests: ConnectionDocument[];
+    requests: Connection[];
     total: number;
     page: number;
     totalPages: number;
   }> {
     const skip = (page - 1) * limit;
 
-    const query = {
+    const where = {
       toUserId: userId,
       status: ConnectionStatus.PENDING,
     };
 
     const [requests, total] = await Promise.all([
-      this.connectionModel
-        .find(query)
-        .populate('fromUserId', 'firstName lastName email photoUrl bio skills')
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(limit)
-        .exec(),
-      this.connectionModel.countDocuments(query),
+      this.prisma.connection.findMany({
+        where,
+        include: {
+          fromUser: {
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+              email: true,
+              photoUrl: true,
+              bio: true,
+              skills: true,
+            },
+          },
+        },
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take: limit,
+      }),
+      this.prisma.connection.count({ where }),
     ]);
 
     return {
@@ -170,27 +211,39 @@ export class ConnectionsService {
     page: number = 1,
     limit: number = 10,
   ): Promise<{
-    requests: ConnectionDocument[];
+    requests: Connection[];
     total: number;
     page: number;
     totalPages: number;
   }> {
     const skip = (page - 1) * limit;
 
-    const query = {
+    const where = {
       fromUserId: userId,
       status: ConnectionStatus.PENDING,
     };
 
     const [requests, total] = await Promise.all([
-      this.connectionModel
-        .find(query)
-        .populate('toUserId', 'firstName lastName email photoUrl bio skills')
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(limit)
-        .exec(),
-      this.connectionModel.countDocuments(query),
+      this.prisma.connection.findMany({
+        where,
+        include: {
+          toUser: {
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+              email: true,
+              photoUrl: true,
+              bio: true,
+              skills: true,
+            },
+          },
+        },
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take: limit,
+      }),
+      this.prisma.connection.count({ where }),
     ]);
 
     return {
@@ -202,39 +255,44 @@ export class ConnectionsService {
   }
 
   async isConnected(userId1: string, userId2: string): Promise<boolean> {
-    const connection = await this.connectionModel.findOne({
-      $or: [
-        { fromUserId: userId1, toUserId: userId2 },
-        { fromUserId: userId2, toUserId: userId1 },
-      ],
-      status: ConnectionStatus.ACCEPTED,
+    const connection = await this.prisma.connection.findFirst({
+      where: {
+        OR: [
+          { fromUserId: userId1, toUserId: userId2 },
+          { fromUserId: userId2, toUserId: userId1 },
+        ],
+        status: ConnectionStatus.ACCEPTED,
+      },
     });
 
     return !!connection;
   }
 
   async removeConnection(connectionId: string, userId: string): Promise<void> {
-    const connection = await this.connectionModel.findById(connectionId);
+    const connection = await this.prisma.connection.findUnique({
+      where: { id: connectionId },
+    });
 
     if (!connection) {
       throw new NotFoundException('Connection not found');
     }
 
     // Check if user is part of the connection
-    if (
-      connection.fromUserId.toString() !== userId &&
-      connection.toUserId.toString() !== userId
-    ) {
+    if (connection.fromUserId !== userId && connection.toUserId !== userId) {
       throw new BadRequestException('You can only remove your own connections');
     }
 
-    await this.connectionModel.findByIdAndDelete(connectionId);
+    await this.prisma.connection.delete({
+      where: { id: connectionId },
+    });
   }
 
   async getConnectionCount(userId: string): Promise<number> {
-    return this.connectionModel.countDocuments({
-      $or: [{ fromUserId: userId }, { toUserId: userId }],
-      status: ConnectionStatus.ACCEPTED,
+    return this.prisma.connection.count({
+      where: {
+        OR: [{ fromUserId: userId }, { toUserId: userId }],
+        status: ConnectionStatus.ACCEPTED,
+      },
     });
   }
 }

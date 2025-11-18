@@ -1,0 +1,139 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model connections {
+  id                                  String           @id
+  fromUserId                          String
+  toUserId                            String
+  status                              ConnectionStatus @default(pending)
+  message                             String?          @db.VarChar(500)
+  respondedAt                         DateTime?
+  createdAt                           DateTime         @default(now())
+  updatedAt                           DateTime
+  users_connections_fromUserIdTousers users            @relation("connections_fromUserIdTousers", fields: [fromUserId], references: [id], onDelete: Cascade)
+  users_connections_toUserIdTousers   users            @relation("connections_toUserIdTousers", fields: [toUserId], references: [id], onDelete: Cascade)
+
+  @@unique([fromUserId, toUserId])
+  @@index([createdAt])
+  @@index([fromUserId, status])
+  @@index([toUserId, status])
+}
+
+model messages {
+  id                               String    @id
+  senderId                         String
+  receiverId                       String
+  message                          String    @db.VarChar(5000)
+  isRead                           Boolean   @default(false)
+  readAt                           DateTime?
+  isDeleted                        Boolean   @default(false)
+  createdAt                        DateTime  @default(now())
+  updatedAt                        DateTime
+  users_messages_receiverIdTousers users     @relation("messages_receiverIdTousers", fields: [receiverId], references: [id], onDelete: Cascade)
+  users_messages_senderIdTousers   users     @relation("messages_senderIdTousers", fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@index([createdAt])
+  @@index([receiverId, isRead])
+  @@index([senderId, receiverId, createdAt])
+}
+
+model projects {
+  id                           String            @id
+  userId                       String
+  title                        String            @db.VarChar(100)
+  description                  String            @db.VarChar(2000)
+  techStack                    String[]
+  githubUrl                    String?
+  liveUrl                      String?
+  thumbnailUrl                 String?
+  status                       ProjectStatus     @default(active)
+  visibility                   ProjectVisibility @default(public)
+  tags                         String[]
+  viewCount                    Int               @default(0)
+  likeCount                    Int               @default(0)
+  isFeatured                   Boolean           @default(false)
+  isOpenForCollaboration       Boolean           @default(true)
+  createdAt                    DateTime          @default(now())
+  updatedAt                    DateTime
+  users_projects_userIdTousers users             @relation("projects_userIdTousers", fields: [userId], references: [id], onDelete: Cascade)
+  users_ProjectCollaborators   users[]           @relation("ProjectCollaborators")
+
+  @@index([isFeatured, createdAt])
+  @@index([status, visibility])
+  @@index([tags])
+  @@index([techStack])
+  @@index([userId, createdAt])
+}
+
+model users {
+  id                                        String        @id
+  firstName                                 String        @db.VarChar(50)
+  lastName                                  String        @db.VarChar(50)
+  email                                     String        @unique
+  password                                  String
+  gender                                    UserGender?
+  age                                       Int?
+  bio                                       String?       @db.VarChar(500)
+  skills                                    String[]
+  photoUrl                                  String?
+  githubUrl                                 String?
+  linkedinUrl                               String?
+  portfolioUrl                              String?
+  location                                  String?
+  role                                      UserRole      @default(user)
+  isActive                                  Boolean       @default(true)
+  refreshToken                              String?
+  clerkId                                   String?
+  lastLogin                                 DateTime?
+  createdAt                                 DateTime      @default(now())
+  updatedAt                                 DateTime
+  connections_connections_fromUserIdTousers connections[] @relation("connections_fromUserIdTousers")
+  connections_connections_toUserIdTousers   connections[] @relation("connections_toUserIdTousers")
+  messages_messages_receiverIdTousers       messages[]    @relation("messages_receiverIdTousers")
+  messages_messages_senderIdTousers         messages[]    @relation("messages_senderIdTousers")
+  projects_projects_userIdTousers           projects[]    @relation("projects_userIdTousers")
+  projects_ProjectCollaborators             projects[]    @relation("ProjectCollaborators")
+
+  @@index([createdAt])
+  @@index([email])
+  @@index([location])
+  @@index([skills])
+}
+
+enum ConnectionStatus {
+  pending
+  accepted
+  rejected
+  ignored
+}
+
+enum ProjectStatus {
+  draft
+  active
+  completed
+  archived
+}
+
+enum ProjectVisibility {
+  public
+  private
+  connections
+}
+
+enum UserGender {
+  male
+  female
+  other
+}
+
+enum UserRole {
+  user
+  admin
+  moderator
+}

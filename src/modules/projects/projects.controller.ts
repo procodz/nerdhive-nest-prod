@@ -18,7 +18,7 @@ import { CreateProjectDto, UpdateProjectDto } from './dto/project.dto';
 import { ResponseHelper } from '../../common/helpers/response.helper';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
-import { UserDocument } from '../users/schemas/user.schema';
+import { User } from '@prisma/client';
 
 @Controller('projects')
 export class ProjectsController {
@@ -30,12 +30,12 @@ export class ProjectsController {
   @UseGuards(JwtAuthGuard)
   @Post()
   async create(
-    @CurrentUser() user: UserDocument,
+    @CurrentUser() user: User,
     @Body() createProjectDto: CreateProjectDto,
     @Res() res: Response,
   ): Promise<void> {
     const project = await this.projectsService.create(
-      user._id.toString(),
+      user.id.toString(),
       createProjectDto,
     );
     return this.responseHelper.created(res, 'Project created successfully', {
@@ -89,13 +89,13 @@ export class ProjectsController {
   @UseGuards(JwtAuthGuard)
   @Get('my-projects')
   async getMyProjects(
-    @CurrentUser() user: UserDocument,
+    @CurrentUser() user: User,
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
     @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number,
     @Res() res: Response,
   ): Promise<void> {
     const projects = await this.projectsService.findUserProjects(
-      user._id.toString(),
+      user.id.toString(),
       page,
       limit,
     );
@@ -136,14 +136,14 @@ export class ProjectsController {
   @UseGuards(JwtAuthGuard)
   @Put(':id')
   async update(
-    @CurrentUser() user: UserDocument,
+    @CurrentUser() user: User,
     @Param('id') id: string,
     @Body() updateProjectDto: UpdateProjectDto,
     @Res() res: Response,
   ): Promise<void> {
     const project = await this.projectsService.update(
       id,
-      user._id.toString(),
+      user.id.toString(),
       updateProjectDto,
     );
     return this.responseHelper.success(res, 'Project updated successfully', {
@@ -154,11 +154,11 @@ export class ProjectsController {
   @UseGuards(JwtAuthGuard)
   @Delete(':id')
   async remove(
-    @CurrentUser() user: UserDocument,
+    @CurrentUser() user: User,
     @Param('id') id: string,
     @Res() res: Response,
   ): Promise<void> {
-    await this.projectsService.delete(id, user._id.toString());
+    await this.projectsService.delete(id, user.id.toString());
     return this.responseHelper.success(res, 'Project deleted successfully');
   }
 
@@ -175,14 +175,14 @@ export class ProjectsController {
   @UseGuards(JwtAuthGuard)
   @Post(':id/collaborators/:collaboratorId')
   async addCollaborator(
-    @CurrentUser() user: UserDocument,
+    @CurrentUser() user: User,
     @Param('id') id: string,
     @Param('collaboratorId') collaboratorId: string,
     @Res() res: Response,
   ): Promise<void> {
     const project = await this.projectsService.addCollaborator(
       id,
-      user._id.toString(),
+      user.id.toString(),
       collaboratorId,
     );
     return this.responseHelper.success(res, 'Collaborator added', { project });
@@ -191,14 +191,14 @@ export class ProjectsController {
   @UseGuards(JwtAuthGuard)
   @Delete(':id/collaborators/:collaboratorId')
   async removeCollaborator(
-    @CurrentUser() user: UserDocument,
+    @CurrentUser() user: User,
     @Param('id') id: string,
     @Param('collaboratorId') collaboratorId: string,
     @Res() res: Response,
   ): Promise<void> {
     const project = await this.projectsService.removeCollaborator(
       id,
-      user._id.toString(),
+      user.id.toString(),
       collaboratorId,
     );
     return this.responseHelper.success(res, 'Collaborator removed', {
